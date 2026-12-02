@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-18T02:47:13.232Z",
+  "generatedAt": "2026-12-02T16:38:03.049Z",
   "operators": {
     "char_285_medic2": {
       "name": "Lancet-2",
@@ -3195,6 +3195,23 @@
         }
       ]
     },
+    "char_4241_renatu": {
+      "name": "初旬",
+      "rarity": 5,
+      "profession": "MEDIC",
+      "skills": [
+        {
+          "skillId": "skchr_renatu_1",
+          "skillIcon": "skchr_renatu_1",
+          "skillName": "无接触救助"
+        },
+        {
+          "skillId": "skchr_renatu_2",
+          "skillIcon": "skchr_renatu_2",
+          "skillName": "标志重捕法"
+        }
+      ]
+    },
     "char_4071_peper": {
       "name": "明椒",
       "rarity": 5,
@@ -3923,6 +3940,23 @@
           "skillId": "skchr_brigid_2",
           "skillIcon": "skchr_brigid_2",
           "skillName": "可驯服的"
+        }
+      ]
+    },
+    "char_4240_roland": {
+      "name": "罗兰",
+      "rarity": 5,
+      "profession": "SNIPER",
+      "skills": [
+        {
+          "skillId": "skchr_roland_1",
+          "skillIcon": "skchr_roland_1",
+          "skillName": "循心之所向"
+        },
+        {
+          "skillId": "skchr_roland_2",
+          "skillIcon": "skchr_roland_2",
+          "skillName": "行无涯之路"
         }
       ]
     },
@@ -5754,6 +5788,28 @@
           "skillId": "skchr_necras_3",
           "skillIcon": "skchr_necras_3",
           "skillName": "冠死以冕"
+        }
+      ]
+    },
+    "char_4152_morphs": {
+      "name": "莫菲丝",
+      "rarity": 6,
+      "profession": "CASTER",
+      "skills": [
+        {
+          "skillId": "skchr_morphs_1",
+          "skillIcon": "skchr_morphs_1",
+          "skillName": "群星高高挂"
+        },
+        {
+          "skillId": "skchr_morphs_2",
+          "skillIcon": "skchr_morphs_2",
+          "skillName": "闹钟静悄悄"
+        },
+        {
+          "skillId": "skchr_morphs_3",
+          "skillIcon": "skchr_morphs_3",
+          "skillName": "美梦无尽时"
         }
       ]
     },
@@ -8124,6 +8180,7 @@
     "哈洛德": "char_4114_harold",
     "濯尘芙蓉": "char_1024_hbisc2",
     "刺玫": "char_494_vendla",
+    "初旬": "char_4241_renatu",
     "明椒": "char_4071_peper",
     "莎草": "char_4139_papyrs",
     "乌啾": "char_4224_turdus",
@@ -8167,6 +8224,7 @@
     "冰酿": "char_4104_coldst",
     "雪猎": "char_4211_snhunt",
     "水灯心": "char_4177_brigid",
+    "罗兰": "char_4240_roland",
     "空构": "char_4015_spuria",
     "崖心": "char_173_slchan",
     "雪雉": "char_383_snsant",
@@ -8260,6 +8318,7 @@
     "烛煌": "char_1040_blaze2",
     "真言": "char_4204_mantra",
     "死芒": "char_450_necras",
+    "莫菲丝": "char_4152_morphs",
     "灵知": "char_206_gnosis",
     "安洁莉娜": "char_291_aglina",
     "铃兰": "char_358_lisa",
