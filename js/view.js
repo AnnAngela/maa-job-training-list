@@ -181,6 +181,10 @@ export const renderBindingButtons = (bindings) => {
     return `<div class="binding-list">${bindings.map((binding) => `<button type="button" class="binding-button" data-uid="${escapeHtml(binding.uid || "")}"><span class="binding-name">${escapeHtml(binding.nickName || "")}</span><span class="binding-meta">${escapeHtml(binding.channelName || "")} · ${escapeHtml(binding.uid || "")}</span></button>`).join("")}</div>`;
 };
 
+// 行首复选框的勾选态：表格渲染、养成材料计算与「导出培养计划」的取数范围共用这一判定。
+// 无缺口行（costBreakdown 为 null）复选框禁用，即使留在勾选集合里也视作未勾选
+export const isRowSelected = (row, materialSelection) => !!row.costBreakdown && !!materialSelection?.has(row.name);
+
 export const renderTrainingTable = (rows, { operatorMeta, materialSelection } = {}) => {
     if (rows.length === 0) {
         return "<div class=\"empty-state\">暂无培养需求，先去获取干员数据或刷新作业。</div>";
@@ -193,7 +197,7 @@ export const renderTrainingTable = (rows, { operatorMeta, materialSelection } = 
         const current = row.user ? formatCurrent(row.user, { hasSkills }) : "—";
         const target = formatTarget(row.target || {}, row.user);
         const avatar = operatorAvatarHtml(row.name, charId, { size: 32, grayscale: !row.user });
-        const checked = row.costBreakdown && materialSelection?.has(row.name) ? " checked" : "";
+        const checked = isRowSelected(row, materialSelection) ? " checked" : "";
         let checkbox = "";
         if (row.costBreakdown !== undefined) {
             // 无缺口行（costBreakdown 为 null）勾选后也会被过滤，直接禁用；

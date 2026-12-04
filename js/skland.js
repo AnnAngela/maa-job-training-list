@@ -34,8 +34,7 @@ export const hmacSha256Hex = async (message, key, cryptoImpl = globalThis.crypto
     );
     const signature = await cryptoImpl.subtle.sign("HMAC", cryptoKey, encoder.encode(message));
     return Array.from(new Uint8Array(signature), (byte) =>
-        byte.toString(16).padStart(2, "0"),
-    ).join("");
+        byte.toString(16).padStart(2, "0")).join("");
 };
 
 export const getSign = async (path, params = "", token, { cryptoImpl = globalThis.crypto, now = Date.now } = {}) => {

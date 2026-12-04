@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
     charIdForName,
+    isRowSelected,
     itemChipHtml,
     operatorAvatarHtml,
     rarityStars,
@@ -285,4 +286,13 @@ test("已达标行复选框禁用；缺成本数据行不渲染复选框", () =>
     // 无缺口行复选框存在但禁用，带干员名的可访问名称，且不因默认勾选集合而选中
     expect(html).toContain('data-name="阿米娅" aria-label="计入 阿米娅 的养成材料" disabled');
     expect(html).not.toContain('data-name="凯尔希"');
+});
+
+test("isRowSelected：勾选集合内且有成本数据的行才算勾选", () => {
+    expect(isRowSelected({ name: "阿米娅", costBreakdown: { total: { 4001: 1 } } }, new Set(["阿米娅"]))).toBe(true);
+    // 无缺口行（costBreakdown 为 null）复选框禁用：留在勾选集合里也不算勾选，材料计算与导出都不会带上它
+    expect(isRowSelected({ name: "阿米娅", costBreakdown: null }, new Set(["阿米娅"]))).toBe(false);
+    // 已取消勾选，或勾选集合尚未初始化
+    expect(isRowSelected({ name: "阿米娅", costBreakdown: {} }, new Set())).toBe(false);
+    expect(isRowSelected({ name: "阿米娅", costBreakdown: {} }, undefined)).toBe(false);
 });

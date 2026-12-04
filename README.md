@@ -125,7 +125,7 @@ score = coreGain * 1000 + groupGain * 100 + unsatisfiedCore * 50 + recentCoreDem
 
 ## 开发
 
-要求 Node.js 22.21 或 24.11 及以上（与 `@annangela/eslint-config` 的 engines 保持一致）。
+要求 Node.js 26.13 及以上（`engines` 为 `^26.13`，与 `@annangela/eslint-config` 的 engines 保持一致）。
 
 ```bash
 npm install

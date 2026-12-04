@@ -14,7 +14,7 @@ import { fetchAssignmentsDelta, fetchAssignmentsSnapshot } from "./maa.js";
 import { closeDialog, openDialog, readLastVisit, shouldShowIntro, writeLastVisit } from "./notice.js";
 import { fetchBindingList, formatSklandCharacters, getSklandOperatorData, parseCredential } from "./skland.js";
 import { buildEquipmentInfoMap, formatYituliuCharacters, getYituliuOperatorData, parseYituliuToken } from "./yituliu.js";
-import { renderBindingButtons, renderMaterialSection, renderSummary, renderTrainingTable } from "./view.js";
+import { isRowSelected, renderBindingButtons, renderMaterialSection, renderSummary, renderTrainingTable } from "./view.js";
 import { scoreTier } from "./util.js";
 
 // item_info.json 缺失的模组升级证章（会被一图流材料过滤逻辑丢弃，这里补齐名称与稀有度用于展示）
@@ -244,14 +244,15 @@ export const downloadFile = (filename, content, mime) => {
 const MAA_UNSUPPORTED_CHAR_IDS = new Set(["char_002_amiya", "char_1001_amiya2", "char_1037_amiya3"]);
 
 /**
- * 把培养清单行转成 MAA「干员培养-从剪贴板读取」的导入格式（行需来自 filterRows，自带 target）。
+ * 把培养清单行转成 MAA「干员培养-从剪贴板读取」的导入格式（行自带 target；取哪些行由调用方决定）。
  * 内部技能值 8/9/10 表示专一/二/三：公共技能等级封顶 7（专精前置），skill_mastery = 值 - 7；
  * level 是 MAA 当前不解析的预留字段，恒带上。未拥有干员 MAA 无法培养、阿米娅三形态不支持、
- * 精英化与技能皆无可练的行（如已满级的 1-2★ 干员），一并跳过并计数。
+ * 精英化与技能皆无可练的行（如已满级的 1-2★ 干员）、三项练度都已达到目标的行，一并跳过并计数。
  */
 export const buildMaaTrainingPlan = (rows, operatorMeta) => {
     const plans = [];
     let skippedUnowned = 0;
+    let skippedSatisfied = 0;
     let skippedUnsupported = 0;
     let skippedNoGoal = 0;
     for (const row of rows || []) {
@@ -272,22 +273,38 @@ export const buildMaaTrainingPlan = (rows, operatorMeta) => {
         // MaaCore 的 check_json 只接受 skill_level 2-7，且一条非法值会使整份任务创建失败；
         // 技能 1 级是游戏基线（无培养意义），此时按未设置导出 0（MAA 序列化端会省略该字段）
         const commonLevel = Math.min(7, Math.max(...skills));
+        const elite = Number(target.elite) || 0;
         // MAA 可表达的培养目标只有精英化（1-2）与技能（2-7/专精）：两者皆无时导出空条目
         // 没有培养意义，还会在 MAA 里呈现为「推荐培养但无具体目标」的卡片
-        if ((Number(target.elite) || 0) < 1 && commonLevel < 2) {
+        if (elite < 1 && commonLevel < 2) {
             skippedNoGoal += 1;
+            continue;
+        }
+        const mastery = skills.map((value) => Math.max(0, value - 7));
+        // MAA 可表达的只有精英化、技能等级、专精三项（level 不解析、模组没有对应键）。
+        // 三项都已达到目标的行（如只缺模组或等级）导出后没有可培养项，运行时却仍要进游戏
+        // 定位一次干员才判定跳过，这里直接跳过并计数
+        const user = row.user;
+        const currentSkills = [1, 2, 3].map((index) => Number(user[`skill${index}`]) || 0);
+        // 公共技能等级由三个技能共享：任一技能专一以上即为 7，否则取各槽位等级的最大值
+        const currentBase = Math.max(...currentSkills.map((value) => Math.min(value, 7)));
+        const unmet = (Number(user.elite) || 0) < elite
+            || currentBase < commonLevel
+            || mastery.some((value, index) => value > Math.max(0, currentSkills[index] - 7));
+        if (!unmet) {
+            skippedSatisfied += 1;
             continue;
         }
         plans.push({
             ...profession ? { role: profession.charAt(0) + profession.slice(1).toLowerCase() } : {},
             name: row.name,
-            elite: Number(target.elite) || 0,
+            elite,
             level: Number(target.level) || 0,
             skill_level: commonLevel > 1 ? commonLevel : 0,
-            skill_mastery: skills.map((value) => Math.max(0, value - 7)),
+            skill_mastery: mastery,
         });
     }
-    return { plans, skippedUnowned, skippedUnsupported, skippedNoGoal };
+    return { plans, skippedUnowned, skippedSatisfied, skippedUnsupported, skippedNoGoal };
 };
 
 const createApp = (deps, elements) => {
@@ -435,9 +452,9 @@ const createApp = (deps, elements) => {
             : new Set(names.filter((name) => state.materialSelection.has(name)));
     };
 
-    // 参与材料计算的行：勾选且具备成本数据（勾选集合已随筛选剪枝，始终为可见行的子集）
+    // 参与材料计算的行：行首复选框勾选的行（勾选集合已随筛选剪枝，始终为可见行的子集）
     const selectedMaterialRows = () => (state.result?.rows || [])
-        .filter((row) => state.materialSelection?.has(row.name) && row.costBreakdown)
+        .filter((row) => isRowSelected(row, state.materialSelection))
         .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, "zh-CN"));
 
     const render = () => {
@@ -473,6 +490,16 @@ const createApp = (deps, elements) => {
         }
         const visible = new Set(filterRows().map((row) => row.name));
         state.materialSelection = new Set([...state.materialSelection].filter((name) => visible.has(name)));
+    };
+
+    // 分析开关（模组计入判定 / 仅近6个月作业 / 标准练度）切换后重新计算（清单固定按
+    // “未满足必带作业”降序）并重置勾选：行集合与各行缺口都已变化，旧勾选不再对应新的结果，
+    // 一律回到默认全选，再按当前筛选剪枝
+    const rerunAnalysis = () => {
+        state.materialSelection = null;
+        runAnalysis();
+        pruneSelection();
+        render();
     };
 
     // 首次访问或超过 INTRO_REMIND_DAYS 天未访问时，提示两个清单开关的含义与位置；
@@ -723,24 +750,27 @@ const createApp = (deps, elements) => {
         downloadFile("maa-training-list.csv", csv, "text/csv");
     };
 
-    // 导出当前筛选视图为 MAA 培养计划并写剪贴板；被拒/不可用时弹只读 textarea 全选兜底
+    // 导出清单中行首复选框勾选的干员为 MAA 培养计划并写剪贴板；被拒/不可用时弹只读 textarea 全选兜底。
+    // 范围以勾选为准而非筛选视图，顺序沿用清单优先级。徽章「已达标」不等于复选框禁用：
+    // 徽章不计组内已被其他干员替代的缺口，而目标与材料成本取全部作业的最高要求，这类行勾选后仍会导出
     const handleExportPlan = async () => {
         clearError();
         if (!state.result) {
             setError("暂无结果可导出");
             return;
         }
-        const rows = filterRows();
-        const { plans, skippedUnowned, skippedUnsupported, skippedNoGoal } = buildMaaTrainingPlan(rows, state.operatorMeta);
+        const rows = state.result.rows.filter((row) => isRowSelected(row, state.materialSelection));
+        const { plans, skippedUnowned, skippedSatisfied, skippedUnsupported, skippedNoGoal } = buildMaaTrainingPlan(rows, state.operatorMeta);
         if (plans.length === 0) {
             setError(rows.length === 0
-                ? "当前筛选下没有可导出的培养计划"
-                : "当前筛选下的干员均无法由 MAA 培养（未拥有、阿米娅形态或无可培养目标）");
+                ? "培养优先级清单中没有勾选干员，请先勾选行首复选框"
+                : "勾选的干员均无法由 MAA 培养（未拥有、已满足目标、阿米娅形态或无可培养目标）");
             return;
         }
         const text = JSON.stringify(plans);
         const skippedParts = [
             skippedUnowned > 0 ? `${skippedUnowned} 名未拥有` : "",
+            skippedSatisfied > 0 ? `${skippedSatisfied} 名已满足目标` : "",
             skippedUnsupported > 0 ? `${skippedUnsupported} 名阿米娅形态` : "",
             skippedNoGoal > 0 ? `${skippedNoGoal} 名无可培养目标` : "",
         ].filter((part) => !!part);
@@ -861,24 +891,18 @@ const createApp = (deps, elements) => {
         });
         elements.requireModuleInput.addEventListener("change", (event) => {
             state.requireModule = event.target.checked;
+            // 模组只影响已拥有干员的缺口判定：没有练度数据时结果不变，不必重算与重置勾选
             if (state.userOperators.length) {
-                runAnalysis();
+                rerunAnalysis();
             }
-            pruneSelection();
-            render();
         });
         elements.recentToggle.addEventListener("change", () => {
             state.recentOnly = elements.recentToggle.checked;
-            // 切换时间窗口后重新计算并固定按“未满足必带作业”降序排列
-            runAnalysis();
-            pruneSelection();
-            render();
+            rerunAnalysis();
         });
         elements.standardToggle.addEventListener("change", () => {
             state.standardMode = elements.standardToggle.checked;
-            runAnalysis();
-            pruneSelection();
-            render();
+            rerunAnalysis();
         });
         elements.introCloseButton.addEventListener("click", () => {
             closeDialog(elements.introDialog);

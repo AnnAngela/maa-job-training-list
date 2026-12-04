@@ -74,6 +74,15 @@ const costCharacterTable = {
         skills: [],
         equip: [],
     },
+    // 6星干员：导出培养计划用例经真实分析流程取得成本数据，行首复选框可用才会被导出
+    char_003_kalts: {
+        name: "凯尔希",
+        rarity: 6,
+        elite: [],
+        allSkill: [],
+        skills: [],
+        equip: [],
+    },
 };
 const itemInfo = [{ itemId: "30014", itemName: "全新装置", rarity: 4 }];
 // 等级成本表：每级经验与龙门币均为 500，长度足够精二阶段使用
@@ -888,16 +897,23 @@ test("export handlers download when result exists", async () => {
 
 // ── 导出培养计划（MAA「干员培养」剪贴板格式）──
 
-const planRow = (name, { user, target, unsatisfiedCore = 0, score = 0, totalGap = 0 } = {}) => ({
+// costBreakdown 默认为空对象：有成本数据的行首复选框才可用（null 是无缺口行，复选框禁用）
+const planRow = (name, { user, target, unsatisfiedCore = 0, score = 0, totalGap = 0, costBreakdown = {} } = {}) => ({
     name,
     user,
     target,
     unsatisfiedCore,
     score,
     totalGap,
+    costBreakdown,
     coreGain: 0,
     groupGain: 0,
 });
+
+// 勾选指定干员的行首复选框：导出范围以勾选为准
+const checkRows = (app, names) => {
+    app.state.materialSelection = new Set(names);
+};
 
 const planResult = (rows) => ({
     summary: { totalAssignments: 0, readyCount: 0, notReadyCount: 0, involvedOperators: rows.length, ownedOperators: 0, missingOperators: 0 },
@@ -1002,12 +1018,47 @@ test("buildMaaTrainingPlan clamps baseline skill levels to unset", () => {
     expect(mixedPlan.skill_mastery).toEqual([0, 0, 3]);
 });
 
-test("buildMaaTrainingPlan keeps rows the user already satisfies", () => {
-    const rows = [planRow("陈", {
-        user: { charId: "char_chen", name: "陈", profession: "WARRIOR", elite: 2, level: 90, skill1: 10, skill2: 10, skill3: 10 },
-        target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
-    })];
-    expect(buildMaaTrainingPlan(rows, operatorMeta).plans).toHaveLength(1);
+test("buildMaaTrainingPlan skips rows the user already satisfies", () => {
+    // 精英化 / 技能等级 / 专精三项均已达到计划目标：导出后在 MAA 里没有可培养项，
+    // 运行时仍要进游戏定位一次干员才判定跳过，这里直接跳过并计数
+    const rows = [
+        planRow("陈", {
+            user: { charId: "char_chen", name: "陈", profession: "WARRIOR", elite: 2, level: 90, skill1: 10, skill2: 10, skill3: 10 },
+            target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
+        }),
+        // 只差等级：level 是 MAA 不解析的预留字段，计划里同样没有可培养项
+        planRow("凯尔希", {
+            user: { charId: "char_003_kalts", name: "凯尔希", profession: "MEDIC", elite: 2, level: 40, skill1: 7, skill2: 7, skill3: 7 },
+            target: { elite: 2, level: 90, skill1: 7, skill2: 0, skill3: 0 },
+        }),
+    ];
+    const { plans, skippedSatisfied } = buildMaaTrainingPlan(rows, operatorMeta);
+    expect(plans).toEqual([]);
+    expect(skippedSatisfied).toBe(2);
+});
+
+test("buildMaaTrainingPlan keeps rows with any unmet trainable target", () => {
+    // 任一维度未达标就导出完整目标，MAA 运行时只补未达标的部分
+    const rows = [
+        // 仅专精未满（专一 → 目标专三）
+        planRow("陈", {
+            user: { charId: "char_chen", name: "陈", profession: "WARRIOR", elite: 2, level: 90, skill1: 8 },
+            target: { elite: 2, level: 60, skill1: 10, skill2: 0, skill3: 0 },
+        }),
+        // 仅技能等级未满
+        planRow("凯尔希", {
+            user: { charId: "char_003_kalts", name: "凯尔希", profession: "MEDIC", elite: 2, level: 90, skill1: 4, skill2: 4, skill3: 4 },
+            target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
+        }),
+        // 仅精英化未满
+        planRow("芬", {
+            user: { charId: "char_123_fang", name: "芬", profession: "PIONEER", elite: 0, level: 30, skill1: 1 },
+            target: { elite: 1, level: 55, skill1: 0, skill2: 0, skill3: 0 },
+        }),
+    ];
+    const { plans, skippedSatisfied } = buildMaaTrainingPlan(rows, operatorMeta);
+    expect(plans.map((plan) => plan.name)).toEqual(["陈", "凯尔希", "芬"]);
+    expect(skippedSatisfied).toBe(0);
 });
 
 test("buildMaaTrainingPlan skips rows without trainable goals", () => {
@@ -1026,7 +1077,7 @@ test("buildMaaTrainingPlan skips rows without trainable goals", () => {
 });
 
 test("buildMaaTrainingPlan returns empty plans for missing rows", () => {
-    expect(buildMaaTrainingPlan(undefined, operatorMeta)).toEqual({ plans: [], skippedUnowned: 0, skippedUnsupported: 0, skippedNoGoal: 0 });
+    expect(buildMaaTrainingPlan(undefined, operatorMeta)).toEqual({ plans: [], skippedUnowned: 0, skippedSatisfied: 0, skippedUnsupported: 0, skippedNoGoal: 0 });
 });
 
 test("export plan shows error when result is empty", async () => {
@@ -1035,13 +1086,22 @@ test("export plan shows error when result is empty", async () => {
     expect(app.state.error).toContain("暂无结果可导出");
 });
 
-test("export plan copies owned rows of the current view to the clipboard", async () => {
+test("export plan copies checked rows to the clipboard and reports skipped ones", async () => {
     const app = await initApp({ fetchImpl: makeFetchImpl() });
     app.state.result = planResult([
         planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, unsatisfiedCore: 1, score: 100, totalGap: 10 }),
         planRow("阿米娅", { user: { charId: "char_002_amiya", profession: "CASTER" }, target: chenTarget, score: 50, totalGap: 20 }),
         planRow("凯尔希", { user: null, target: chenTarget, score: 30, totalGap: 1000 }),
+        // 已勾选但三项练度均已满足（如只缺模组）：跳过
+        planRow("德克萨斯", {
+            user: { charId: "char_102_texas", profession: "PIONEER", elite: 2, level: 90, skill1: 10, skill2: 10, skill3: 10 },
+            target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
+            totalGap: 5,
+        }),
+        // 已勾选，但 MAA 无可培养目标（无精英化要求、作业不涉及技能）
+        planRow("芬", { user: { charId: "char_123_fang", profession: "PIONEER" }, target: { elite: 0, level: 55, skill1: 0, skill2: 0, skill3: 0 }, totalGap: 20 }),
     ]);
+    checkRows(app, ["陈", "阿米娅", "凯尔希", "德克萨斯", "芬"]);
     const writeText = vi.fn().mockResolvedValue(undefined);
     const restore = stubClipboard({ writeText });
     await app.handleExportPlan();
@@ -1052,18 +1112,45 @@ test("export plan copies owned rows of the current view to the clipboard", async
     // 复制成功的提示以对话框呈现（状态栏区域窄且易被忽略）
     expect(app.elements.planDoneDialog.hasAttribute("open")).toBe(true);
     expect(app.elements.planDoneMessage.textContent).toContain("已复制 1 名干员的培养计划");
-    // 阿米娅形态 MAA 不支持、凯尔希未拥有，都要在提示里交代
-    expect(app.elements.planDoneMessage.textContent).toContain("已跳过 1 名未拥有、1 名阿米娅形态");
+    // 阿米娅形态 MAA 不支持、凯尔希未拥有、德克萨斯练度已满足、芬无可培养目标，都要在提示里交代
+    expect(app.elements.planDoneMessage.textContent).toContain("已跳过 1 名未拥有、1 名已满足目标、1 名阿米娅形态、1 名无可培养目标");
     app.elements.planDoneCloseButton.dispatchEvent(new Event("click", { bubbles: true }));
     expect(app.elements.planDoneDialog.hasAttribute("open")).toBe(false);
 });
 
-test("export plan follows the search filter", async () => {
+test("export plan leaves unchecked rows out, including satisfied rows with a disabled checkbox", async () => {
+    const app = await initApp({ fetchImpl: makeFetchImpl() });
+    app.state.result = planResult([
+        planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, totalGap: 10 }),
+        // 手动取消勾选：仍在清单里，但不导出
+        planRow("凯尔希", { user: { charId: "char_003_kalts", profession: "MEDIC" }, target: chenTarget, totalGap: 10 }),
+        // 已满足全部目标、无材料缺口的行：行首复选框禁用，即使留在勾选集合里也视作未勾选
+        planRow("德克萨斯", {
+            user: { charId: "char_102_texas", profession: "PIONEER", elite: 2, level: 90, skill1: 10, skill2: 10, skill3: 10 },
+            target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
+            totalGap: 0,
+            costBreakdown: null,
+        }),
+    ]);
+    checkRows(app, ["陈", "德克萨斯"]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const restore = stubClipboard({ writeText });
+    await app.handleExportPlan();
+    restore();
+    expect(JSON.parse(writeText.mock.calls[0][0])).toEqual([
+        { role: "Warrior", name: "陈", elite: 2, level: 60, skill_level: 7, skill_mastery: [0, 0, 3] },
+    ]);
+    // 未勾选的行不属于导出范围，不出现在跳过说明里
+    expect(app.elements.planDoneMessage.textContent).not.toContain("已跳过");
+});
+
+test("export plan follows the selection pruned by the search filter", async () => {
     const app = await initApp({ fetchImpl: makeFetchImpl() });
     app.state.result = planResult([
         planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, totalGap: 10 }),
         planRow("凯尔希", { user: null, target: chenTarget, totalGap: 1000 }),
     ]);
+    checkRows(app, ["陈", "凯尔希"]);
     app.elements.filterInput.value = "陈";
     app.elements.filterInput.dispatchEvent(new Event("input", { bubbles: true }));
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -1072,7 +1159,7 @@ test("export plan follows the search filter", async () => {
     restore();
     const parsed = JSON.parse(writeText.mock.calls[0][0]);
     expect(parsed.map((plan) => plan.name)).toEqual(["陈"]);
-    // 被筛掉的干员不应出现在跳过说明里
+    // 被筛掉的干员随筛选被取消勾选，不出现在跳过说明里
     expect(app.elements.planDoneMessage.textContent).not.toContain("已跳过");
 });
 
@@ -1080,31 +1167,45 @@ test("export plan reports when nothing is exportable", async () => {
     const app = await initApp({ fetchImpl: makeFetchImpl() });
     const writeText = vi.fn().mockResolvedValue(undefined);
     const restore = stubClipboard({ writeText });
-    // 只看待培养：唯一已拥有干员已达标，筛选后行集为空
+    // 全部不计：没有勾选任何行
+    app.state.result = planResult([planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, totalGap: 10 })]);
+    app.elements.materialClear.dispatchEvent(new Event("click", { bubbles: true }));
+    await app.handleExportPlan();
+    expect(app.state.error).toContain("没有勾选");
+    expect(writeText).not.toHaveBeenCalled();
+    // 勾选集合里只剩无材料缺口的行：复选框禁用，同样视作没有勾选
     app.state.result = planResult([planRow("陈", {
-        user: { charId: "char_chen", profession: "WARRIOR" },
+        user: { charId: "char_chen", profession: "WARRIOR", elite: 2, level: 90, skill1: 10, skill2: 10, skill3: 10 },
         target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
         totalGap: 0,
+        costBreakdown: null,
     })]);
-    app.elements.onlyPendingInput.checked = true;
-    app.elements.onlyPendingInput.dispatchEvent(new Event("change", { bubbles: true }));
+    checkRows(app, ["陈"]);
     await app.handleExportPlan();
-    expect(app.state.error).toContain("当前筛选下没有可导出的培养计划");
+    expect(app.state.error).toContain("没有勾选");
     expect(writeText).not.toHaveBeenCalled();
-    // 只看未拥有：行都在但 MAA 都无法培养
+    // 勾选的行 MAA 都无法培养：行都在但没有可导出的计划
     app.state.result = planResult([planRow("凯尔希", { user: null, target: chenTarget, totalGap: 1000 })]);
-    app.elements.onlyPendingInput.checked = false;
-    app.elements.onlyPendingInput.dispatchEvent(new Event("change", { bubbles: true }));
-    app.elements.onlyMissingInput.checked = true;
-    app.elements.onlyMissingInput.dispatchEvent(new Event("change", { bubbles: true }));
+    checkRows(app, ["凯尔希"]);
     await app.handleExportPlan();
-    expect(app.state.error).toContain("无法由 MAA 培养");
+    expect(app.state.error).toContain("勾选的干员均无法由 MAA 培养");
+    expect(writeText).not.toHaveBeenCalled();
+    // 勾选的行练度均已满足：同样没有可导出的计划
+    app.state.result = planResult([planRow("陈", {
+        user: { charId: "char_chen", profession: "WARRIOR", elite: 2, level: 90, skill1: 10, skill2: 10, skill3: 10 },
+        target: { elite: 2, level: 60, skill1: 7, skill2: 0, skill3: 0 },
+        totalGap: 5,
+    })]);
+    checkRows(app, ["陈"]);
+    await app.handleExportPlan();
+    expect(app.state.error).toContain("勾选的干员均无法由 MAA 培养");
     expect(writeText).not.toHaveBeenCalled();
     restore();
 });
 
 test("export plan follows the recent window toggle", async () => {
-    const app = await initApp({ fetchImpl: makeFetchImpl() });
+    // 提供成本数据：行首复选框可用，首次分析默认全选即导出范围
+    const app = await initApp({ fetchImpl: makeFetchImpl({ serveCost: true }) });
     const now = Date.now();
     const days = (n) => new Date(now - n * 24 * 60 * 60 * 1000).toISOString();
     app.state.assignments = [
@@ -1127,7 +1228,7 @@ test("export plan follows the recent window toggle", async () => {
 });
 
 test("export plan matches the standard training mode", async () => {
-    const app = await initApp({ fetchImpl: makeFetchImpl() });
+    const app = await initApp({ fetchImpl: makeFetchImpl({ serveCost: true }) });
     app.state.assignments = [
         { id: 1, uploadTime: new Date(Date.now() - 1000).toISOString(), required: [{ name: "凯尔希", skill: 1, requirements: {} }], groups: [] },
     ];
@@ -1146,7 +1247,7 @@ test("export plan matches the standard training mode", async () => {
 });
 
 test("export plan keeps skill-less operators out of the standard training mode", async () => {
-    const app = await initApp({ fetchImpl: makeFetchImpl() });
+    const app = await initApp({ fetchImpl: makeFetchImpl({ serveCost: true }) });
     app.state.assignments = [
         { id: 1, uploadTime: new Date(Date.now() - 1000).toISOString(), required: [{ name: "Lancet-2", skill: 1, requirements: {} }], groups: [] },
         { id: 2, uploadTime: new Date(Date.now() - 1000).toISOString(), required: [{ name: "凯尔希", skill: 1, requirements: {} }], groups: [] },
@@ -1167,12 +1268,45 @@ test("export plan keeps skill-less operators out of the standard training mode",
     await app.handleExportPlan();
     restore();
     expect(JSON.parse(writeText.mock.calls[0][0]).map((plan) => plan.name)).toEqual(["凯尔希"]);
-    expect(app.elements.planDoneMessage.textContent).toContain("1 名无可培养目标");
+    // 已满级的 Lancet-2 无缺口、行首复选框禁用，压根不进入导出范围，不计入跳过说明
+    expect(app.elements.planDoneMessage.textContent).not.toContain("已跳过");
+});
+
+test("export plan follows the row checkboxes through the analysis flow", async () => {
+    const app = await initApp({ fetchImpl: makeFetchImpl({ serveCost: true }) });
+    app.state.assignments = [{
+        id: 1,
+        uploadTime: new Date(Date.now() - 1000).toISOString(),
+        required: [
+            { name: "泡普卡", skill: 1, requirements: { elite: 1 } },
+            { name: "月见夜", skill: 1, requirements: { elite: 1 } },
+        ],
+        groups: [],
+    }];
+    app.elements.importInput.value = JSON.stringify([
+        { charId: "char_low", name: "泡普卡", elite: 0, level: 1, skill1: 1 },
+        { charId: "char_low2", name: "月见夜", elite: 0, level: 1, skill1: 1 },
+    ]);
+    app.handleImport();
+    // 首次分析默认全选：两名干员都在导出范围内
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const restore = stubClipboard({ writeText });
+    await app.handleExportPlan();
+    expect(JSON.parse(writeText.mock.calls[0][0]).map((plan) => plan.name)).toEqual(["泡普卡", "月见夜"]);
+    // 取消泡普卡的行首复选框：导出范围随之收窄
+    const checkbox = [...app.elements.trainingTable.querySelectorAll(".material-select")]
+        .find((input) => input.dataset.name === "泡普卡");
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await app.handleExportPlan();
+    restore();
+    expect(JSON.parse(writeText.mock.calls[1][0]).map((plan) => plan.name)).toEqual(["月见夜"]);
 });
 
 test("export plan opens a manual-copy dialog when the clipboard rejects", async () => {
     const app = await initApp({ fetchImpl: makeFetchImpl() });
     app.state.result = planResult([planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, totalGap: 10 })]);
+    checkRows(app, ["陈"]);
     const select = vi.fn();
     app.elements.planCopyTextarea.select = select;
     const restore = stubClipboard({ writeText: vi.fn().mockRejectedValue(new Error("denied")) });
@@ -1190,6 +1324,7 @@ test("export plan opens a manual-copy dialog when the clipboard rejects", async 
 test("export plan falls back when the clipboard API is unavailable", async () => {
     const app = await initApp({ fetchImpl: makeFetchImpl() });
     app.state.result = planResult([planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, totalGap: 10 })]);
+    checkRows(app, ["陈"]);
     const restore = stubClipboard(undefined);
     await app.handleExportPlan();
     restore();
@@ -1200,6 +1335,7 @@ test("export plan falls back when the clipboard API is unavailable", async () =>
 test("plan copy dialog closes via its close button", async () => {
     const app = await initApp({ fetchImpl: makeFetchImpl() });
     app.state.result = planResult([planRow("陈", { user: { charId: "char_chen", profession: "WARRIOR" }, target: chenTarget, totalGap: 10 })]);
+    checkRows(app, ["陈"]);
     app.elements.planCopyTextarea.select = vi.fn();
     const restore = stubClipboard({ writeText: vi.fn().mockRejectedValue(new Error("denied")) });
     await app.handleExportPlan();
@@ -1250,6 +1386,51 @@ test("requireModule toggle does not rerun without operators", async () => {
     app.elements.requireModuleInput.checked = true;
     app.elements.requireModuleInput.dispatchEvent(new Event("change", { bubbles: true }));
     expect(app.state.requireModule).toBe(true);
+});
+
+test("切换分析开关后重新计算并重新勾选行首复选框", async () => {
+    const app = await initApp({ fetchImpl: makeFetchImpl({ serveCost: true }) });
+    const now = Date.now();
+    const days = (n) => new Date(now - n * 24 * 60 * 60 * 1000).toISOString();
+    const need = (name) => [{ name, skill: 1, requirements: { elite: 1 } }];
+    app.state.assignments = [
+        { id: 1, uploadTime: days(30), required: need("泡普卡"), groups: [] },
+        { id: 2, uploadTime: days(220), required: need("月见夜"), groups: [] },
+    ];
+    app.elements.importInput.value = JSON.stringify([
+        { charId: "char_low", name: "泡普卡", elite: 0, level: 1, skill1: 1 },
+        { charId: "char_low2", name: "月见夜", elite: 0, level: 1, skill1: 1 },
+    ]);
+    app.handleImport();
+    const checkedNames = () => [...app.elements.trainingTable.querySelectorAll(".material-select:checked")]
+        .map((input) => input.dataset.name);
+    const toggle = (element, checked) => {
+        element.checked = checked;
+        element.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    expect(checkedNames()).toEqual(["泡普卡", "月见夜"]);
+    // 仅近6个月：月见夜随老作业消失；切回后重新出现，必须重新勾选，而不是沿用旧勾选集合的交集
+    toggle(app.elements.recentToggle, true);
+    expect(checkedNames()).toEqual(["泡普卡"]);
+    toggle(app.elements.recentToggle, false);
+    expect(checkedNames()).toEqual(["泡普卡", "月见夜"]);
+    // 手动取消勾选后切换「标准练度」：结果行已变，回到默认全选
+    app.elements.materialClear.dispatchEvent(new Event("click", { bubbles: true }));
+    expect(checkedNames()).toEqual([]);
+    toggle(app.elements.standardToggle, true);
+    expect(checkedNames()).toEqual(["泡普卡", "月见夜"]);
+    // 重置后的全选仍受当前筛选剪枝：被筛掉的行不会被重新勾选
+    app.elements.filterInput.value = "泡普卡";
+    app.elements.filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    toggle(app.elements.standardToggle, false);
+    expect(checkedNames()).toEqual(["泡普卡"]);
+    expect(app.state.materialSelection.has("月见夜")).toBe(false);
+    // 「模组计入判定」同理
+    app.elements.filterInput.value = "";
+    app.elements.filterInput.dispatchEvent(new Event("input", { bubbles: true }));
+    app.elements.materialClear.dispatchEvent(new Event("click", { bubbles: true }));
+    toggle(app.elements.requireModuleInput, false);
+    expect(checkedNames()).toEqual(["泡普卡", "月见夜"]);
 });
 
 test("refresh button click triggers incremental refresh", async () => {
